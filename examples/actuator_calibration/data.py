@@ -139,7 +139,7 @@ def resolve_asset(asset, dataset, usd_path=None, data_root=None):
     The file is checked against ``asset.usd_sha256`` when the configuration declares one.
     """
     if usd_path is None:
-        if asset.path is None:
+        if asset.path is None or dataset is None:
             raise ValueError("pass a USD path; the configuration names no dataset asset")
         return file_source(dataset, data_root).fetch(asset.path, asset.usd_sha256)
     path = Path(os.path.abspath(Path(usd_path).expanduser()))
@@ -149,6 +149,8 @@ def resolve_asset(asset, dataset, usd_path=None, data_root=None):
 def load_evidence(case, data_root=None):
     """Read the training and validation recordings; sources record the sha256 of every file read."""
     dataset = case.config.dataset
+    if dataset is None:
+        raise ValueError("the configuration has no dataset; pass evidence to make_tuning instead")
     source = file_source(dataset, data_root)
     splits, digests = {}, {}
     for split in ("train", "validation"):

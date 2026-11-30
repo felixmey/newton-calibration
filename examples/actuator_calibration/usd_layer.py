@@ -19,9 +19,11 @@ from typing import Any
 
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
+from .drives import calibratable_quantities
+
 _ANGULAR_DRIVES = frozenset({"angular", "rotX", "rotY", "rotZ"})
 _LINEAR_DRIVES = frozenset({"linear", "transX", "transY", "transZ"})
-_PARAMETER_NAMES = frozenset({"stiffness", "damping", "armature", "dry_friction", "viscous_friction"})
+_PARAMETER_NAMES = frozenset(calibratable_quantities("joint_pd"))
 _RADIANS_PER_DEGREE = math.pi / 180.0
 
 

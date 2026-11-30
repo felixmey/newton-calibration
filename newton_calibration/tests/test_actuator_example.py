@@ -186,6 +186,70 @@ class TestActuatorConfiguration(unittest.TestCase):
         self.assertEqual(decision.relative_improvement_tolerance, 0.001)
 
 
+@unittest.skipUnless(HAS_PYDANTIC, "pydantic is not installed")
+class TestActuatorDrivesAndCode(TempPathTestCase):
+    def setUp(self):
+        super().setUp()
+        self.raw = json.loads(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+
+    def test_drive_table_matches_the_configuration_models(self):
+        """Declare every joint_pd quantity once, in the drive table and the configuration models."""
+        from examples.actuator_calibration.drives import calibratable_quantities, fixed_quantities  # noqa: PLC0415
+        from examples.actuator_calibration.schema import JointGroup, JointPDParameters  # noqa: PLC0415
+
+        self.assertEqual(set(calibratable_quantities("joint_pd")), set(JointPDParameters.model_fields))
+        self.assertLessEqual(set(fixed_quantities("joint_pd")), set(JointGroup.model_fields))
+
+    def test_drive_defaults_to_joint_pd_and_unknown_drives_are_rejected(self):
+        """Default a group's drive to joint_pd and reject drive models that do not exist."""
+        config = copy.deepcopy(self.raw)
+        config["joint_groups"][0].pop("drive")
+        self.assertEqual(parse_config(config).joint_groups[0].drive, "joint_pd")
+        config["joint_groups"][0]["drive"] = "joint_pid"
+        with self.assertRaisesRegex(ValueError, r"joint_groups\.0\.drive"):
+            parse_config(config)
+
+    def test_configuration_without_dataset_records_no_buffer(self):
+        """Accept a configuration without a dataset; its Template records no recording buffer."""
+        config = copy.deepcopy(self.raw)
+        config.pop("dataset")
+        case = build_case(parse_config(config))
+        self.assertIsNone(case.buffer_steps)
+        template = make_template(case, ["a"], scored_samples=100)
+        self.assertEqual(template.experiment_settings["a"], {"seed": 0})
+
+    def test_make_tuning_accepts_code_built_configuration_and_evidence(self):
+        """Build a Tuning from a configuration object and caller-supplied experiments."""
+        from examples.actuator_calibration.case import make_tuning, scored_samples  # noqa: PLC0415
+        from examples.actuator_calibration.schema import ActuatorConfig  # noqa: PLC0415
+
+        config = copy.deepcopy(self.raw)
+        config.pop("dataset")
+        config["asset"] = {"fixed_base": True}
+        config = ActuatorConfig.model_validate(config)
+        usd = self.tmp_path / "robot.usda"
+        usd.write_text("#usda 1.0\n")
+        rng = np.random.default_rng(0)
+        joints = 6
+
+        def recording(name, length):
+            command = rng.normal(size=(length, joints))
+            return experiment(name, command, command + 0.01, dt=0.02, buffer_steps=5, group=name)
+
+        evidence = Evidence([recording("a", 40), recording("b", 30)], [recording("c", 20)])
+        self.assertEqual([scored_samples(e) for e in evidence.train_data], [34, 24])
+        self.assertEqual([scored_samples(e) for e in evidence.train_data], [e.weight for e in evidence.train_data])
+        tuning = make_tuning(config, usd, self.tmp_path / "run", evidence=evidence)
+        self.assertIs(tuning.evidence, evidence)
+        self.assertEqual(tuning.asset.usd_path, usd.absolute())
+        expected = build_case(config).config.pointwise_precision_tolerance_rad / math.sqrt(58 * joints)
+        self.assertTrue(math.isclose(tuning.template.precision_tolerance, expected))
+        with self.assertRaisesRegex(ValueError, "no dataset"):
+            make_tuning(config, usd, self.tmp_path / "other")
+        with self.assertRaisesRegex(ValueError, "pass a USD path"):
+            make_tuning(config, workspace=self.tmp_path / "other", evidence=evidence)
+
+
 class TestActuatorData(TempPathTestCase):
     def test_recording_becomes_shifted_masked_experiment(self):
         """Shift the reference one interval and mask the settling buffer."""
@@ -252,7 +316,7 @@ class TestActuatorData(TempPathTestCase):
         duplicated = pd.concat([frame, frame.iloc[:1]])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             resample(duplicated, 5e-9)
-        self.assertTrue(actuator_config.QUANTITIES)  # module imports without Newton
+        self.assertTrue(actuator_config.SIMULATION_KEYS)  # module imports without Newton
 
     @unittest.skipUnless(HAS_PANDAS and HAS_PYARROW, "pandas and pyarrow are not installed")
     def test_trajectories_require_command_and_measurement_fields(self):

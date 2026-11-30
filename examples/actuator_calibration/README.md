@@ -23,10 +23,12 @@ For every configured joint, five quantities are fitted independently:
 | `<joint>.viscous_friction` | `joint_damping` | N m s/rad |
 | `<joint>.armature` | `joint_armature` | kg m² |
 
-Joint groups in the configuration share bounds, baselines and transforms; they do not tie
-joints together. A bound with equal limits fixes that quantity. Effort and velocity
-limits and the command delay (in control steps) are fixed parameters, so every world
-reads them back from the Newton model before it runs.
+These are the quantities of the `joint_pd` drive model, the joint position-target PD drive
+that `SolverMuJoCo` simulates. Joint groups in the configuration share a drive model,
+bounds, baselines and transforms; they do not tie joints together. A bound with equal
+limits fixes that quantity. Effort and velocity limits and the command delay (in control
+steps) are fixed parameters, so every world reads them back from the Newton model before it
+runs. `SolverMuJoCo` does not enforce the velocity limit.
 
 ## 2. How the case maps to the members
 
@@ -58,6 +60,47 @@ models. Point a configuration's `$schema` key at it, as
 file. After changing a model, regenerate the schema file with
 `python -m examples.actuator_calibration.schema`. A test fails when the committed file is
 out of date.
+
+### Using the example from code
+
+`make_tuning` also accepts a validated configuration or a case instead of a file path,
+and calibrates against caller-supplied experiments when given `evidence`. The `dataset`
+section is then optional, so recordings in any format can be used:
+
+```python
+from examples.actuator_calibration.case import make_tuning
+from examples.actuator_calibration.data import experiment
+from examples.actuator_calibration.schema import ActuatorConfig
+from newton_calibration import Evidence
+
+config = ActuatorConfig.model_validate(settings)  # the same fields as a JSON file, without dataset
+evidence = Evidence(
+    [experiment("sweep", command, measured, dt=0.02, buffer_steps=10, group="session-1")],
+    [experiment("holdout", command_2, measured_2, dt=0.02, buffer_steps=10, group="session-2")],
+)
+tuning = make_tuning(config, "robot.usd", "workspace/my_robot", evidence=evidence)
+tuning.run()
+```
+
+`command` and `measured` are joint positions in radians, one column per configured joint,
+sampled at the control rate. Experiments built with `experiment` weight each recording by
+its scored samples, so the objective is the pooled position MSE. The numerical
+qualification tolerance is scaled by the scored samples counted from the experiment masks.
+
+The pieces are also usable on their own: `build_case`, `make_template`, `make_search` and
+`make_validator` in [config.py](config.py), and `ArticulationAsset` in [asset.py](asset.py),
+combine with the core members as in [case.py](case.py). These modules belong to the
+example, not to the `newton_calibration` public API, and may change.
+
+### Drive models
+
+A joint group's `drive` names a drive model in [drives.py](drives.py); it defaults to
+`joint_pd`, the only model so far. The drive table declares each quantity, whether it can
+be calibrated or only fixed, and the Newton model array that holds it. Configuration
+validation, case construction, the Newton population and the USD export read it. Adding a
+drive model, for example one of the `newton.actuators` drives with a different parameter
+set, means adding its table entry, its parameter model in [schema.py](schema.py), and its
+support in the population and the USD export.
 
 ## 3. Data and asset
 
@@ -171,7 +214,10 @@ take about 2 GB per batch.
   the configuration are declared before any run, not derived from one.
 - The Newton population and the USD export/reload round trip are not exercised by
   CPU CI; they require Newton and a simulation device.
-- Only scalar (one-coordinate, one-DOF) joints and position-target PD drives are supported.
+- Only scalar (one-coordinate, one-DOF) joints and the `joint_pd` drive model are supported.
+- Replay resets joint positions only. A floating base starts from the USD pose at rest, no
+  ground or contact is added, and only joint positions are scored, so whole-robot legged
+  calibration is out of scope.
 - Replay starts from the measured joint positions with zero velocity.
 - A single run returns one of possibly several equally good parameter sets; see
   [Several parameter sets can fit equally well](#several-parameter-sets-can-fit-equally-well).
