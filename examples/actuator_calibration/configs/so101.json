@@ -11,6 +11,7 @@
   "joint_groups": [
     {
       "names": ["Rotation", "Pitch", "Elbow", "Wrist_Pitch", "Wrist_Roll", "Jaw"],
+      "drive": "joint_pd",
       "delay_ms": 0,
       "effort_limit": 3.35,
       "velocity_limit": 30.0,

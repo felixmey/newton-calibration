@@ -30,7 +30,8 @@ import numpy as np
 from newton_calibration import Asset, BatchEnvironment, Environment
 from newton_calibration.sources import file_sha256
 
-from .config import CLAMPS, joint_values
+from .config import joint_values
+from .drives import fixed_quantities
 
 
 class _SingleWorld(Environment):
@@ -225,7 +226,7 @@ class ArticulationAsset(Asset):
 
         values = joint_values(parameter_values, self.joints)
         clamps = joint_values(
-            {k: v for k, v in self.fixed_parameters.items() if k.rpartition(".")[2] in CLAMPS},
+            {k: v for k, v in self.fixed_parameters.items() if k.rpartition(".")[2] in fixed_quantities("joint_pd")},
             self.joints,
         )
         metadata = json.dumps(

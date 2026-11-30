@@ -22,17 +22,11 @@ import warp as wp
 
 from newton_calibration import SimulationError, Trace
 
-# Calibrated quantity or fixed clamp -> name of the newton.Model array it is written to
-# (SI units, one entry per DOF). USD attribute names do not appear here.
-QUANTITY_TO_MODEL_ARRAY = {
-    "stiffness": "joint_target_ke",
-    "damping": "joint_target_kd",
-    "armature": "joint_armature",
-    "dry_friction": "joint_friction",
-    "viscous_friction": "joint_damping",
-    "effort_limit": "joint_effort_limit",
-    "velocity_limit": "joint_velocity_limit",
-}
+from .drives import DRIVE_JOINT_PD
+
+# Quantity of the joint_pd drive -> newton.Model per-DOF array it is written to (SI units).
+# joint_pd is the only drive model the population simulates; see .drives.
+QUANTITY_TO_MODEL_ARRAY = {name: quantity.model_array for name, quantity in DRIVE_JOINT_PD.items()}
 
 
 @wp.kernel

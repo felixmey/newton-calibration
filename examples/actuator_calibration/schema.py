@@ -53,8 +53,11 @@ class ParameterSpec(_Model):
         return self
 
 
-class JointParameters(_Model):
-    """The five quantities fitted for every joint of a group."""
+class JointPDParameters(_Model):
+    """Search ranges of the ``joint_pd`` drive model, applied to every joint of a group.
+
+    The fields match the calibratable quantities in :data:`.drives.DRIVE_JOINT_PD`.
+    """
 
     stiffness: ParameterSpec
     """PD drive stiffness ``joint_target_ke`` [N m/rad or N/m]."""
@@ -76,13 +79,15 @@ class JointGroup(_Model):
 
     names: list[str] = Field(min_length=1)
     """USD joint names."""
+    drive: Literal["joint_pd"] = "joint_pd"
+    """Drive model; ``joint_pd`` is the joint position-target PD drive simulated by ``SolverMuJoCo``."""
     delay_ms: NonNegativeFloat = 0.0
     """Command delay [ms], rounded to whole control steps."""
     effort_limit: PositiveFloat
     """Fixed drive effort clamp [N m or N]."""
     velocity_limit: PositiveFloat
-    """Fixed joint velocity clamp [rad/s or m/s]."""
-    parameters: JointParameters
+    """Fixed joint velocity limit [rad/s or m/s]; recorded, but not enforced by ``SolverMuJoCo``."""
+    parameters: JointPDParameters
 
 
 class AssetConfig(_Model):
@@ -219,7 +224,8 @@ class ActuatorConfig(_Model):
     refinements: list[Refinement] = []
     pointwise_precision_tolerance_rad: PositiveFloat
     """Pointwise numerical qualification tolerance [rad]."""
-    dataset: DatasetConfig
+    dataset: DatasetConfig | None = None
+    """Recordings to load; omit when the caller passes its own evidence to ``make_tuning``."""
     search: SearchConfig
     analysis: AnalysisConfig
     acceptance: AcceptanceConfig
@@ -233,7 +239,7 @@ class ActuatorConfig(_Model):
         physics += [r.numeric_settings.physics_freq for r in self.refinements if r.numeric_settings.physics_freq]
         if any(f % control for f in physics):
             raise ValueError("physics_freq must be an integer multiple of control_freq")
-        if not math.isclose(self.dataset.dt, 1.0 / control, rel_tol=1e-9, abs_tol=1e-12):
+        if self.dataset is not None and not math.isclose(self.dataset.dt, 1.0 / control, rel_tol=1e-9, abs_tol=1e-12):
             raise ValueError("dataset dt must equal the control timestep")
         joints = [joint for group in self.joint_groups for joint in group.names]
         if duplicates := sorted({joint for joint in joints if joints.count(joint) > 1}):

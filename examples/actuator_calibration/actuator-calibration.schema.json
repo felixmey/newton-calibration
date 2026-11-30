@@ -248,6 +248,13 @@
           "title": "Names",
           "type": "array"
         },
+        "drive": {
+          "const": "joint_pd",
+          "default": "joint_pd",
+          "description": "Drive model; ``joint_pd`` is the joint position-target PD drive simulated by ``SolverMuJoCo``.",
+          "title": "Drive",
+          "type": "string"
+        },
         "delay_ms": {
           "default": 0.0,
           "description": "Command delay [ms], rounded to whole control steps.",
@@ -262,13 +269,13 @@
           "type": "number"
         },
         "velocity_limit": {
-          "description": "Fixed joint velocity clamp [rad/s or m/s].",
+          "description": "Fixed joint velocity limit [rad/s or m/s]; recorded, but not enforced by ``SolverMuJoCo``.",
           "exclusiveMinimum": 0,
           "title": "Velocity Limit",
           "type": "number"
         },
         "parameters": {
-          "$ref": "#/$defs/JointParameters"
+          "$ref": "#/$defs/JointPDParameters"
         }
       },
       "required": [
@@ -280,9 +287,9 @@
       "title": "JointGroup",
       "type": "object"
     },
-    "JointParameters": {
+    "JointPDParameters": {
       "additionalProperties": false,
-      "description": "The five quantities fitted for every joint of a group.",
+      "description": "Search ranges of the ``joint_pd`` drive model, applied to every joint of a group.\n\nThe fields match the calibratable quantities in :data:`.drives.DRIVE_JOINT_PD`.",
       "properties": {
         "stiffness": {
           "$ref": "#/$defs/ParameterSpec",
@@ -312,7 +319,7 @@
         "viscous_friction",
         "armature"
       ],
-      "title": "JointParameters",
+      "title": "JointPDParameters",
       "type": "object"
     },
     "NumericSettings": {
@@ -649,7 +656,16 @@
       "type": "number"
     },
     "dataset": {
-      "$ref": "#/$defs/DatasetConfig"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DatasetConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Recordings to load; omit when the caller passes its own evidence to ``make_tuning``."
     },
     "search": {
       "$ref": "#/$defs/SearchConfig"
@@ -673,7 +689,6 @@
     "joint_groups",
     "simulation",
     "pointwise_precision_tolerance_rad",
-    "dataset",
     "search",
     "analysis",
     "acceptance"

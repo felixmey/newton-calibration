@@ -6,8 +6,9 @@
 Parameter names are ``<joint>.<quantity>``. Parameter groups share bounds; every joint in a
 group still receives independent parameters. A bound with equal limits becomes a fixed
 parameter. Controller clamps and command delays are fixed parameters as well, so the
-Rollout readback checks them in every world. Files are validated against the models in
-:mod:`.schema`, which own the configuration format.
+Rollout readback checks them in every world. Each joint group names a drive model from
+:mod:`.drives`, which declares its quantities. Files are validated against the models in
+:mod:`.schema`, which own the configuration format; code can build those models directly.
 """
 
 from __future__ import annotations
@@ -20,11 +21,11 @@ from typing import TYPE_CHECKING
 
 from newton_calibration import CMAES, Decision, Parameter, Parameters, Template, Validator
 
+from .drives import calibratable_quantities, fixed_quantities
+
 if TYPE_CHECKING:
     from .schema import ActuatorConfig
 
-QUANTITIES = ("stiffness", "damping", "dry_friction", "viscous_friction", "armature")
-CLAMPS = ("effort_limit", "velocity_limit")
 SIMULATION_KEYS = ("physics_freq", "solver", "integrator", "iterations", "ls_iterations")
 
 
@@ -41,6 +42,9 @@ class ActuatorCase:
 
     @property
     def buffer_steps(self):
+        """Unscored control steps at the start of each loaded recording; ``None`` without a dataset."""
+        if self.config.dataset is None:
+            return None
         return round(self.config.dataset.buffer_time / self.control_dt)
 
 
@@ -62,7 +66,7 @@ def build_case(config: ActuatorConfig):
         delay_steps = round(group.delay_ms / 1000.0 * control)
         for joint in group.names:
             joints.append(joint)
-            for quantity in QUANTITIES:
+            for quantity in calibratable_quantities(group.drive):
                 spec = getattr(group.parameters, quantity)
                 lower, upper = spec.bounds
                 if lower == upper:
@@ -73,8 +77,8 @@ def build_case(config: ActuatorConfig):
                         f"{joint}.{quantity}", (lower, upper), spec.baseline, unit=spec.unit, transform=spec.transform
                     )
                 )
-            for clamp in CLAMPS:
-                fixed[f"{joint}.{clamp}"] = getattr(group, clamp)
+            for quantity in fixed_quantities(group.drive):
+                fixed[f"{joint}.{quantity}"] = getattr(group, quantity)
             fixed[f"{joint}.delay_steps"] = float(delay_steps)
     return ActuatorCase(config, tuple(joints), Parameters(definitions), fixed)
 
@@ -100,15 +104,20 @@ def precision_tolerance(case, scored_samples):
     return tolerance / math.sqrt(scored_samples * len(case.joints))
 
 
+def experiment_settings(case):
+    """Per-experiment Template settings; the buffer is recorded only for loaded recordings."""
+    if case.buffer_steps is None:
+        return {"seed": 0}
+    return {"seed": 0, "buffer_steps": case.buffer_steps}
+
+
 def make_template(case, experiment_ids, scored_samples):
     simulation = case.config.simulation
     return Template(
         numeric_settings=simulation.model_dump(include=set(SIMULATION_KEYS)),
         discretization={"control_freq": simulation.control_freq, "joints": list(case.joints)},
         fixed_parameters=case.fixed_parameters,
-        experiment_settings={
-            experiment_id: {"seed": 0, "buffer_steps": case.buffer_steps} for experiment_id in experiment_ids
-        },
+        experiment_settings={experiment_id: experiment_settings(case) for experiment_id in experiment_ids},
         refinements=tuple(r.model_dump(exclude_none=True) for r in case.config.refinements),
         precision_tolerance=precision_tolerance(case, scored_samples),
     )
