@@ -168,6 +168,24 @@ With 30 free parameters the identifiability check can find a rank-deficient loca
 response and stop the run as `inconclusive`. Reduce or fix parameters, or set
 `analysis.allow_rank_reduction`, as an explicit configuration decision.
 
+### End-to-end check in Newton
+
+[test_actuator_newton.py](../../newton_calibration/tests/test_actuator_newton.py) runs the
+whole lifecycle on a CUDA device in well under a minute: the Newton population, sensitivity
+and identifiability, three CMA-ES generations of 16 worlds, the export and reload of the
+identified USD layer, the training retest, held-out validation, the numerical retest and the
+release. It uses this configuration with friction and armature fixed by equal bounds and the
+first 8 s of the `multisine` training and `coupled-joints` held-out recordings. It checks
+that the run completes and is accepted, and that the released layer holds the selected values.
+It does not check the identified values:
+
+```bash
+python -m newton_calibration.tests -k test_actuator_newton
+```
+
+The test is skipped without Newton, MuJoCo Warp, OpenUSD or a CUDA device, so the CPU suite
+does not run it.
+
 ### Several parameter sets can fit equally well
 
 Expect the fit to be non-unique. Several combinations of gains, friction and armature can
@@ -212,8 +230,8 @@ take about 2 GB per batch.
 
 - No calibration result is archived for this example, and the acceptance thresholds in
   the configuration are declared before any run, not derived from one.
-- The Newton population and the USD export/reload round trip are not exercised by
-  CPU CI; they require Newton and a simulation device.
+- CPU CI does not run the [end-to-end check in Newton](#end-to-end-check-in-newton),
+  which needs a CUDA device.
 - Only scalar (one-coordinate, one-DOF) joints and the `joint_pd` drive model are supported.
 - Replay resets joint positions only. A floating base starts from the USD pose at rest, no
   ground or contact is added, and only joint positions are scored, so whole-robot legged
