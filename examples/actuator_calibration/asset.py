@@ -31,7 +31,7 @@ from newton_calibration import Asset, BatchEnvironment, Environment
 from newton_calibration.sources import file_sha256
 
 from .config import joint_values
-from .drives import fixed_quantities
+from .drives import calibratable_quantities, fixed_quantities
 
 
 class _SingleWorld(Environment):
@@ -224,11 +224,12 @@ class ArticulationAsset(Asset):
     def export(self, parameter_values, path):
         from .usd_layer import write_identified_layer  # noqa: PLC0415 (needs Newton or OpenUSD)
 
-        values = joint_values(parameter_values, self.joints)
-        clamps = joint_values(
-            {k: v for k, v in self.fixed_parameters.items() if k.rpartition(".")[2] in fixed_quantities("joint_pd")},
-            self.joints,
-        )
+        def fixed(quantities):
+            return {k: v for k, v in self.fixed_parameters.items() if k.rpartition(".")[2] in quantities}
+
+        # Quantities fixed by equal bounds are authored with the identified ones.
+        values = joint_values({**fixed(calibratable_quantities("joint_pd")), **parameter_values}, self.joints)
+        clamps = joint_values(fixed(fixed_quantities("joint_pd")), self.joints)
         metadata = json.dumps(
             {
                 "schema": "newton-calibration-actuator-layer/1",

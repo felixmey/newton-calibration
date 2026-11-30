@@ -513,6 +513,42 @@ class TestIdentifiedLayer(TempPathTestCase):
         with self.assertRaisesRegex(ValueError, "exactly match"):
             write_identified_layer(source, self.tmp_path / "bad.usda", parameters, {}, "{}")
 
+    def test_export_authors_quantities_fixed_by_equal_bounds(self):
+        """Export quantities fixed by equal bounds together with the calibrated ones."""
+
+        from pxr import Usd, UsdPhysics
+
+        from examples.actuator_calibration.asset import ArticulationAsset  # noqa: PLC0415 (needs OpenUSD)
+
+        source = self.tmp_path / "robot.usda"
+        stage = Usd.Stage.CreateNew(str(source))
+        stage.SetDefaultPrim(stage.DefinePrim("/robot", "Xform"))
+        UsdPhysics.RevoluteJoint.Define(stage, "/robot/elbow")
+        stage.GetRootLayer().Save()
+
+        config = json.loads(DEFAULT_CONFIG.read_text(encoding="utf-8"))
+        group = config["joint_groups"][0]
+        group["names"] = ["elbow"]
+        for quantity in ("dry_friction", "viscous_friction", "armature"):
+            spec = group["parameters"][quantity]
+            spec["bounds"] = [spec["baseline"], spec["baseline"]]
+        case = build_case(parse_config(config))
+        self.assertEqual(case.parameters.names, ("elbow.stiffness", "elbow.damping"))
+        asset = ArticulationAsset(
+            case.parameters.as_dict(case.parameters.baseline),
+            usd_path=source,
+            joints=case.joints,
+            fixed_parameters=case.fixed_parameters,
+        )
+        layer = asset.export({"elbow.stiffness": 12.0, "elbow.damping": 0.5}, self.tmp_path / "run" / "candidate")
+        identified = Usd.Stage.Open(str(layer))
+        joint = identified.GetPrimAtPath("/robot/elbow")
+        per_degree = math.pi / 180
+        self.assertAlmostEqual(
+            UsdPhysics.DriveAPI.Get(joint, "angular").GetStiffnessAttr().Get(), 12.0 * per_degree, places=6
+        )
+        self.assertAlmostEqual(joint.GetAttribute("newton:damping").Get(), 0.75 * per_degree, places=6)
+
 
 if __name__ == "__main__":
     unittest.main()
