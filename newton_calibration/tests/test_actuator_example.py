@@ -292,8 +292,8 @@ class TestActuatorData(TempPathTestCase):
         np.testing.assert_allclose(losses, pooled_sum / pooled_count, rtol=1e-12)
 
     @unittest.skipUnless(HAS_PANDAS, "pandas is not installed")
-    def test_resampling_uses_the_overlap_of_all_fields(self):
-        """Resample every field over the time range all fields share."""
+    def test_resampling_uses_the_overlap_of_the_selected_fields(self):
+        """Resample the selected fields, or every field, over the time range they share."""
 
         import pandas as pd  # noqa: PLC0415 (optional actuator extra)
 
@@ -311,6 +311,18 @@ class TestActuatorData(TempPathTestCase):
         np.testing.assert_array_equal(times, [5, 10, 15, 20, 25])
         np.testing.assert_allclose(values["Joint/command_q"], [0.5, 1.0, 1.5, 2.0, 2.5])
         np.testing.assert_allclose(values["Joint/actual_q"], [10, 15, 20, 25, 30])
+        # An unrelated, shorter field narrows the grid only when every field is used.
+        status = pd.DataFrame([(15, "exp", "j/temperature", 40.0), (20, "exp", "j/temperature", 41.0)])
+        status.columns = frame.columns
+        with_status = pd.concat([frame, status], ignore_index=True)
+        times, _ = resample(with_status, 5e-9, {"j": "Joint"})["exp"]
+        np.testing.assert_array_equal(times, [15, 20])
+        selected = ["Joint/command_q", "Joint/actual_q"]
+        times, values = resample(with_status, 5e-9, {"j": "Joint"}, selected)["exp"]
+        np.testing.assert_array_equal(times, [5, 10, 15, 20, 25])
+        self.assertEqual(sorted(values), sorted(selected))
+        with self.assertRaisesRegex(ValueError, r"missing fields \['Joint/actual_q'\]"):
+            resample(frame[frame["field"] != "j/actual_q"], 5e-9, {"j": "Joint"}, selected)
         with self.assertRaisesRegex(ValueError, "whole number"):
             resample(frame, 1e-10)
         duplicated = pd.concat([frame, frame.iloc[:1]])
@@ -327,7 +339,10 @@ class TestActuatorData(TempPathTestCase):
         from examples.actuator_calibration.data import trajectories  # noqa: PLC0415
 
         frame = pd.DataFrame(
-            [(t, "e", "a/command_q", 1.0) for t in (0, 10)] + [(t, "e", "a/actual_q", 2.0) for t in (0, 10)],
+            [(t, "e", "a/command_q", 1.0) for t in (0, 10)]
+            + [(t, "e", "a/actual_q", 2.0) for t in (0, 10)]
+            # Unrelated fields neither shorten the recording nor need to overlap it.
+            + [(10, "e", "a/temperature", 40.0), (30, "e", "b/temperature", 41.0)],
             columns=["time_ns", "experiment", "field", "value"],
         )
         path = self.tmp_path / "rec.parquet"

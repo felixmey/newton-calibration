@@ -110,9 +110,15 @@ at a pinned revision: six of the dataset's `train` recordings for search and the
 For your own recordings, list the files under `dataset.train` and `dataset.validation`
 as plain paths, or map a path to `null`, to skip the check; the run records the sha256 of
 every file it reads in the evidence sources either way.
-Recordings are long-form Parquet (`time_ns`, `experiment`, `field`, `value`) and are
-resampled by linear interpolation onto a uniform 0.02 s grid spanning the overlap of all
-recorded fields. The example uses each joint's `command_q` and `actual_q`, in radians.
+Recordings are long-form Parquet (`time_ns`, `experiment`, `field`, `value`). The example
+uses each configured joint's `command_q` and `actual_q`, in radians, and ignores every other
+field, so an unrelated signal cannot shorten a recording. These fields are resampled by
+linear interpolation onto a uniform 0.02 s grid spanning their overlap.
+
+Commands are interpolated like the measurements. A controller that holds each command until
+the next one sees a staircase instead, so when the command stream is not already sampled at
+the control rate, the interpolated commands lead the held ones by up to one sample. Resample
+such recordings with a zero-order hold before passing them as evidence.
 
 Each fitted joint must move in the training data. The table gives the command range
 (rad) and measured velocity RMS (rad/s) per joint after resampling.
@@ -225,6 +231,11 @@ Batch files keep candidate values, scores and statuses but not trajectories
 (`record_traces` is false in the configuration), and the sensitivity Jacobians are
 stored in `analysis/sensitivity.npz`. Full trajectory records for these recordings
 take about 2 GB per batch.
+
+The replay runs in blocks of 256 control intervals. The GPU holds the commands and recorded
+joint positions of one block, so GPU memory does not grow with recording length; the host
+still holds the joint positions of the whole pass, about 4 bytes per control step, world
+and joint.
 
 ## 6. Limitations
 

@@ -6,9 +6,13 @@
 Each world simulates one candidate on one recording. Per-world parameters are written to
 Newton model arrays and read back from them. Several recordings can be replayed in one
 pass, each in its own worlds; shorter recordings hold their last command until the
-longest one ends. Commands are uploaded once per pass, and joint positions and body
-positions are recorded on the device every control interval and copied to the host once
-per pass.
+longest one ends.
+
+A pass runs in blocks of :data:`TRACE_BLOCK_ROWS` control intervals. Each block uploads
+its commands, and its recorded joint positions (and body positions, when requested) are
+copied to the host at its end, so device memory does not grow with recording length. On
+CUDA, one Warp graph per control interval writes the targets, steps the solver, records
+the joint positions and advances a device-side row counter.
 """
 
 from __future__ import annotations
@@ -29,38 +33,46 @@ from .drives import DRIVE_JOINT_PD
 QUANTITY_TO_MODEL_ARRAY = {name: quantity.model_array for name, quantity in DRIVE_JOINT_PD.items()}
 
 
+TRACE_BLOCK_ROWS = 256
+"""Control intervals per block; the device command and trace buffers hold one block."""
+
+
 @wp.kernel
 def _write_targets(
-    commands: wp.array3d[wp.float32],  # [recording, time, joint]
-    world_recording: wp.array[wp.int32],  # [world]
-    row: int,
+    commands: wp.array3d[wp.float32],  # [block row, world, joint]
+    row: wp.array[wp.int32],  # [1]
     target_indices: wp.array2d[wp.int32],  # [world, joint]
     joint_target_q: wp.array[wp.float32],
 ):
     world, joint = wp.tid()
-    joint_target_q[target_indices[world, joint]] = commands[world_recording[world], row, joint]
+    joint_target_q[target_indices[world, joint]] = commands[row[0], world, joint]
 
 
 @wp.kernel
 def _record_joint_q(
     joint_q: wp.array[wp.float32],
     q_indices: wp.array2d[wp.int32],  # [world, joint]
-    row: int,
-    output: wp.array3d[wp.float32],  # [time, world, joint]
+    row: wp.array[wp.int32],  # [1]
+    output: wp.array3d[wp.float32],  # [block row, world, joint]
 ):
     world, joint = wp.tid()
-    output[row, world, joint] = joint_q[q_indices[world, joint]]
+    output[row[0], world, joint] = joint_q[q_indices[world, joint]]
 
 
 @wp.kernel
 def _record_body_positions(
     body_q: wp.array[wp.transform],
     body_indices: wp.array2d[wp.int32],  # [world, body]
-    row: int,
-    output: wp.array3d[wp.vec3],  # [time, world, body]
+    row: wp.array[wp.int32],  # [1]
+    output: wp.array3d[wp.vec3],  # [block row, world, body]
 ):
     world, body = wp.tid()
-    output[row, world, body] = wp.transform_get_translation(body_q[body_indices[world, body]])
+    output[row[0], world, body] = wp.transform_get_translation(body_q[body_indices[world, body]])
+
+
+@wp.kernel
+def _advance_row(row: wp.array[wp.int32]):
+    row[0] = row[0] + 1
 
 
 def _matching(labels, requested):
@@ -130,12 +142,15 @@ class StepExecutor:
 
     With an odd number of substeps the final result is copied back into the canonical
     buffer, so the same routine can be captured once as a Warp graph and replayed.
+    ``before`` and ``after`` are launches captured with the interval, for example to
+    write control targets and record the resulting state.
     """
 
-    def __init__(self, model, solver, state, state_next, control, dt, substeps):
+    def __init__(self, model, solver, state, state_next, control, dt, substeps, *, before=(), after=()):
         self.model, self.solver, self.control = model, solver, control
         self.state, self.state_next = state, state_next
         self.physics_dt, self.substeps = dt / substeps, substeps
+        self.before, self.after = tuple(before), tuple(after)
         self.graph = None
         capturable = (
             model.device.is_cuda
@@ -148,6 +163,8 @@ class StepExecutor:
             self.graph = capture.graph
 
     def _interval(self):
+        for launch in self.before:
+            launch()
         state, state_next = self.state, self.state_next
         for index in range(self.substeps):
             state.clear_forces()
@@ -156,6 +173,8 @@ class StepExecutor:
                 self.state.assign(state_next)
             else:
                 state, state_next = state_next, state
+        for launch in self.after:
+            launch()
 
     def step(self):
         if self.graph is not None:
@@ -209,22 +228,22 @@ class NewtonActuatorPopulation:
         self.solver.mjw_model.opt.warn_overflow = False
         q, dof, target, bodies = model_indices(model, self.joints, size)
         self._q, self._dof, self._bodies = q, dof, bodies
-        self._q_device = wp.array(q, dtype=wp.int32, device=model.device)
-        self._target_device = wp.array(target, dtype=wp.int32, device=model.device)
-        self._bodies_device = wp.array(bodies, dtype=wp.int32, device=model.device)
+        device = model.device
+        self._q_device = wp.array(q, dtype=wp.int32, device=device)
+        self._target_device = wp.array(target, dtype=wp.int32, device=device)
+        self._bodies_device = wp.array(bodies, dtype=wp.int32, device=device)
         self._base_q = model.joint_q.numpy().copy()
         self._base_qd = model.joint_qd.numpy().copy()
         self._base_arrays = {name: getattr(model, name).numpy().copy() for name in QUANTITY_TO_MODEL_ARRAY.values()}
         self._delay_steps = np.zeros(len(self.joints), dtype=np.int64)
-        self._executor = StepExecutor(
-            model,
-            self.solver,
-            self.state,
-            self.state_next,
-            self.control,
-            self.control_dt,
-            physics_freq // control_freq,
-        )
+        # Fixed-size block buffers, because captured graphs keep their addresses.
+        block = (TRACE_BLOCK_ROWS, size, len(self.joints))
+        self._row = wp.zeros(1, dtype=wp.int32, device=device)
+        self._command_block = wp.zeros(block, dtype=wp.float32, device=device)
+        self._joint_block = wp.zeros(block, dtype=wp.float32, device=device)
+        self._body_block = None  # allocated by the first pass that records body positions
+        self._substeps = physics_freq // control_freq
+        self._executors = {}  # record_positions -> StepExecutor
 
     def readback(self):
         """Per-world ``<joint>.<quantity>`` values read from the Newton model arrays."""
@@ -296,6 +315,59 @@ class NewtonActuatorPopulation:
         rows = np.maximum(0, np.arange(len(commands))[:, None] - self._delay_steps[None, :])
         return np.take_along_axis(commands, rows, axis=0)[:steps]
 
+    def _launch(self, kernel, dim, inputs, outputs):
+        device = self.model.device
+        return lambda: wp.launch(kernel, dim=dim, inputs=inputs, outputs=outputs, device=device)
+
+    def _executor(self, record_positions):
+        """The control-interval routine, with or without body positions, built once."""
+        executor = self._executors.get(record_positions)
+        if executor is not None:
+            return executor
+        joints = len(self.joints)
+        before = [
+            self._launch(
+                _write_targets,
+                (self.size, joints),
+                [self._command_block, self._row, self._target_device],
+                [self.control.joint_target_q],
+            )
+        ]
+        after = [
+            self._launch(
+                _record_joint_q,
+                (self.size, joints),
+                [self.state.joint_q, self._q_device, self._row],
+                [self._joint_block],
+            )
+        ]
+        if record_positions:
+            if self._body_block is None:
+                shape = (TRACE_BLOCK_ROWS, self.size, self._bodies.shape[1])
+                self._body_block = wp.zeros(shape, dtype=wp.vec3, device=self.model.device)
+            after.append(
+                self._launch(
+                    _record_body_positions,
+                    (self.size, self._bodies.shape[1]),
+                    [self.state.body_q, self._bodies_device, self._row],
+                    [self._body_block],
+                )
+            )
+        after.append(self._launch(_advance_row, 1, [self._row], []))
+        executor = StepExecutor(
+            self.model,
+            self.solver,
+            self.state,
+            self.state_next,
+            self.control,
+            self.control_dt,
+            self._substeps,
+            before=before,
+            after=after,
+        )
+        self._executors[record_positions] = executor
+        return executor
+
     def run_recordings(self, recordings, world_recording, *, deadline, record_positions=True):
         """Replay ``recordings`` [(times, inputs)] at once; world w replays ``world_recording[w]``.
 
@@ -313,45 +385,28 @@ class NewtonActuatorPopulation:
         steps = int(lengths.max())
         # Shorter recordings hold their last command; their extra rows are not returned.
         padded = np.stack([np.concatenate([d, np.repeat(d[-1:], steps - len(d), axis=0)]) for d in delayed])
+        padded = padded.astype(np.float32)
         initial = np.stack([np.asarray(inputs["initial_q"], dtype=np.float32) for _, inputs in recordings])
-        device = self.model.device
-        commands_device = wp.array(padded.astype(np.float32), dtype=wp.float32, device=device)
-        recording_device = wp.array(world_recording, dtype=wp.int32, device=device)
-        joint_trace = wp.zeros((steps, self.size, len(self.joints)), dtype=wp.float32, device=device)
-        body_trace = (
-            wp.zeros((steps, self.size, self._bodies.shape[1]), dtype=wp.vec3, device=device)
-            if record_positions
-            else None
-        )
+        executor = self._executor(record_positions)
+        joints, bodies = len(self.joints), self._bodies.shape[1]
+        values = np.empty((steps, self.size, joints), dtype=np.float32)
+        positions = np.empty((steps, self.size, bodies, 3), dtype=np.float32) if record_positions else None
+        commands = np.empty((TRACE_BLOCK_ROWS, self.size, joints), dtype=np.float32)
         self._reset(initial[world_recording])
-        for row in range(steps):
-            if deadline is not None and row % 256 == 0 and time.monotonic() >= deadline:
+        for start in range(0, steps, TRACE_BLOCK_ROWS):
+            if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError("actuator replay deadline")
-            wp.launch(
-                _write_targets,
-                dim=(self.size, len(self.joints)),
-                inputs=[commands_device, recording_device, row, self._target_device],
-                outputs=[self.control.joint_target_q],
-                device=device,
-            )
-            self._executor.step()
-            wp.launch(
-                _record_joint_q,
-                dim=(self.size, len(self.joints)),
-                inputs=[self.state.joint_q, self._q_device, row],
-                outputs=[joint_trace],
-                device=device,
-            )
-            if body_trace is not None:
-                wp.launch(
-                    _record_body_positions,
-                    dim=(self.size, self._bodies.shape[1]),
-                    inputs=[self.state.body_q, self._bodies_device, row],
-                    outputs=[body_trace],
-                    device=device,
-                )
-        values = joint_trace.numpy()
-        positions = body_trace.numpy() if body_trace is not None else None
+            count = min(TRACE_BLOCK_ROWS, steps - start)
+            # [world, row, joint] -> [row, world, joint]; rows past ``count`` are never run.
+            commands[:count] = padded[world_recording, start : start + count].transpose(1, 0, 2)
+            commands[count:] = commands[count - 1]
+            self._command_block.assign(commands)
+            self._row.zero_()
+            for _ in range(count):
+                executor.step()
+            values[start : start + count] = self._joint_block.numpy()[:count]
+            if positions is not None:
+                positions[start : start + count] = self._body_block.numpy()[:count]
         results = []
         for w in range(self.size):
             index = int(world_recording[w])

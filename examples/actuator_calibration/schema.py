@@ -82,7 +82,7 @@ class JointGroup(_Model):
     drive: Literal["joint_pd"] = "joint_pd"
     """Drive model; ``joint_pd`` is the joint position-target PD drive simulated by ``SolverMuJoCo``."""
     delay_ms: NonNegativeFloat = 0.0
-    """Command delay [ms], rounded to whole control steps."""
+    """Command delay [ms], rounded to the nearest whole control step."""
     effort_limit: PositiveFloat
     """Fixed drive effort clamp [N m or N]."""
     velocity_limit: PositiveFloat
@@ -153,7 +153,7 @@ class DatasetConfig(_Model):
     dt: PositiveFloat
     """Resampling interval [s]."""
     buffer_time: NonNegativeFloat = 0.0
-    """Unscored settling time at the start of each recording [s]."""
+    """Unscored settling time at the start of each recording [s], rounded to the nearest whole control step."""
     joint_name_mapping: dict[str, str] | None = None
     """Recording joint name to USD joint name."""
     train: dict[str, Sha256 | None] | list[str]

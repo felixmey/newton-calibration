@@ -3,9 +3,10 @@
 
 """Long-form Parquet recordings to Evidence.
 
-Field names are mapped first, then each experiment is linearly interpolated onto a uniform
+Field names are mapped first and only the fields in use are kept, so unrelated signals
+cannot shorten a recording. Each experiment is then linearly interpolated onto a uniform
 grid that starts at the latest first sample and ends at the earliest last sample over
-*all* recorded fields.
+those fields. Commands are interpolated like the measurements, not held between samples.
 
 Each recording becomes one Experiment. ``reference`` holds the measured positions after
 each control interval, ``inputs`` hold the commands and the measured initial state, and
@@ -40,8 +41,16 @@ def _mapped(field, joint_name_mapping):
     return f"{joint_name_mapping.get(joint, joint)}/{feature}"
 
 
-def resample(frame, dt, joint_name_mapping=None):
-    """Return ``{experiment: (time_ns [T], {field: values [T]})}`` in first-seen order."""
+def resample(frame, dt, joint_name_mapping=None, fields=None):
+    """Return ``{experiment: (time_ns [T], {field: values [T]})}`` in first-seen order.
+
+    Args:
+        frame: Long-form recording with ``time_ns``, ``experiment``, ``field`` and ``value``.
+        dt: Grid interval [s], a whole number of nanoseconds.
+        joint_name_mapping: Recording joint name to USD joint name.
+        fields: Mapped field names to resample. Every experiment must contain all of them,
+            and other fields are dropped before alignment. Without it, every field is used.
+    """
     import pandas as pd  # noqa: PLC0415 (optional actuator extra)
 
     if missing := [c for c in REQUIRED_COLUMNS if c not in frame.columns]:
@@ -52,8 +61,16 @@ def resample(frame, dt, joint_name_mapping=None):
         raise ValueError("time_ns must contain integer nanoseconds")
     step = _dt_ns(dt)
     mapping = dict(joint_name_mapping or {})
-    fields = frame["field"].map(lambda x: _mapped(x, mapping))
-    frame = frame.assign(field=fields)
+    selected = None if fields is None else list(dict.fromkeys(fields))
+    frame = frame.assign(field=frame["field"].map(lambda x: _mapped(x, mapping)))
+    if selected is not None:
+        experiments = frame["experiment"].unique()
+        frame = frame[frame["field"].isin(selected)]
+        present = frame.groupby("experiment", sort=False)["field"].unique()
+        for experiment in experiments:
+            missing = [f for f in selected if f not in set(present.get(experiment, ()))]
+            if missing:
+                raise ValueError(f"experiment {experiment!r} is missing fields {missing}")
     if frame.duplicated(subset=["experiment", "time_ns", "field"]).any():
         raise ValueError("recording contains duplicate field timestamps or mapping collisions")
     result = {}
@@ -82,15 +99,13 @@ def trajectories(path, joints, dt, joint_name_mapping=None):
     """Return ``[(experiment_id, command [T, J], measured [T, J])]`` for one file."""
     import pandas as pd  # noqa: PLC0415 (optional actuator extra)
 
-    episodes = resample(pd.read_parquet(path), dt, joint_name_mapping)
+    kinds = ("command_q", "actual_q")
+    names = {kind: [f"{joint}/{kind}" for joint in joints] for kind in kinds}
+    fields = [name for kind in kinds for name in names[kind]]
+    episodes = resample(pd.read_parquet(path), dt, joint_name_mapping, fields)
     output = []
     for experiment, (_, values) in episodes.items():
-        columns = {}
-        for kind in ("command_q", "actual_q"):
-            names = [f"{joint}/{kind}" for joint in joints]
-            if missing := [n for n in names if n not in values]:
-                raise ValueError(f"experiment {experiment!r} is missing fields {missing}")
-            columns[kind] = np.stack([values[n] for n in names], axis=1)
+        columns = {kind: np.stack([values[n] for n in names[kind]], axis=1) for kind in kinds}
         if len(columns["actual_q"]) < 2:
             raise ValueError(f"experiment {experiment!r} needs at least two aligned samples")
         output.append((experiment, columns["command_q"], columns["actual_q"]))
@@ -178,5 +193,5 @@ def load_evidence(case, data_root=None):
         include={"provider", "repo_id", "revision", "dt", "buffer_time", "joint_name_mapping"}, exclude_none=True
     )
     sources["files"] = digests
-    sources["resampling"] = "linear interpolation over the overlap of all recorded fields"
+    sources["resampling"] = "linear interpolation over the overlap of the joints' command_q and actual_q fields"
     return Evidence(splits["train"], splits["validation"], sources=sources)

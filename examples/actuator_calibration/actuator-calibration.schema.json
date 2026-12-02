@@ -153,7 +153,7 @@
         },
         "buffer_time": {
           "default": 0.0,
-          "description": "Unscored settling time at the start of each recording [s].",
+          "description": "Unscored settling time at the start of each recording [s], rounded to the nearest whole control step.",
           "minimum": 0,
           "title": "Buffer Time",
           "type": "number"
@@ -257,7 +257,7 @@
         },
         "delay_ms": {
           "default": 0.0,
-          "description": "Command delay [ms], rounded to whole control steps.",
+          "description": "Command delay [ms], rounded to the nearest whole control step.",
           "minimum": 0,
           "title": "Delay Ms",
           "type": "number"
