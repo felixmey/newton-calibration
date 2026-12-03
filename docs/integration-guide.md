@@ -28,6 +28,8 @@ Robot channels might be `[q_1, …, q_n, qd_1, …, qd_n]` with separate positio
 
 ## FileSource fetches pinned source files
 
+See {py:class}`~newton_calibration.sources.FileSource`, {py:class}`~newton_calibration.sources.FileSourceLocal`, {py:class}`~newton_calibration.sources.FileSourceHuggingFace`, and {py:func}`~newton_calibration.sources.file_sha256`.
+
 `newton_calibration.sources` locates evidence and asset files by relative path and, when a SHA-256 is declared, checks it before use, so a run reads exactly the recorded bytes. Record `file_sha256` of files read without a declared digest in `Evidence(sources=...)`. Import it from that module; it is not part of the root namespace.
 
 ```text

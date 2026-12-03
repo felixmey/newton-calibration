@@ -20,8 +20,9 @@ class Experiment:
     """``Experiment`` holds one experiment's reference outputs and scoring conditions.
 
     Put control commands, loads, and initial states in ``Template.experiment_settings``
-    under the same experiment ID. The environment uses those settings to run the
-    forward problem.
+    under the same experiment ID; put measured ones, such as recorded commands, in
+    ``Experiment.inputs`` so they are part of the evidence. The environment uses both to
+    run the forward problem.
     """
 
     id: str

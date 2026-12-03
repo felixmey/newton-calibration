@@ -11,7 +11,7 @@ import math
 import os
 import platform
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -444,7 +444,7 @@ class Tuning:
         self._save()
         return report
 
-    def _store_arrays(self, report, name, keys):
+    def _store_arrays(self, report: Mapping[str, Any], name: str, keys: Sequence[str]) -> dict[str, Any]:
         """Move large arrays of an analysis report into ``analysis/<name>.npz`` with its hash."""
         path = self.run_directory / "analysis" / f"{name}.npz"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -464,7 +464,7 @@ class Tuning:
         }
         return stored
 
-    def identifiability(self, sensitivity_report):
+    def identifiability(self, sensitivity_report: Mapping[str, Any]) -> dict[str, Any]:
         j = sensitivity_report["jacobian"]
         _, singular_values, vh = np.linalg.svd(j, full_matrices=False)
         threshold = max(float(singular_values[0]) * self.rank_tolerance, 1e-10)
@@ -716,7 +716,7 @@ class Tuning:
             self.rollout.close()
 
 
-def _batch_summary(result):
+def _batch_summary(result: BatchResult) -> dict[str, Any]:
     """A batch record without traces or per-sample features: scores, statuses and bindings."""
     return {
         "trial_ids": result.trial_ids,
