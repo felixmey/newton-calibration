@@ -9,7 +9,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 Start with the Newton XPBD example to run a calibration, inspect its outputs, and assemble all ten members. [Quick start](quickstart.md)
 
-Use the calibration workflow to plan experiments and interpret residuals, and the API reference to look up member arguments and contracts. [Calibration workflow](calibration-guide.md) · [API reference](api-reference.md)
+Use the calibration workflow to plan experiments and interpret residuals, and the integration guide to connect members and check contracts. [Calibration workflow](calibration-guide.md) · [Integration guide](integration-guide.md)
 
 ## 1. Install
 
@@ -71,7 +71,7 @@ applied parameters. `BatchResult.episode_records` retains these records.
 The `newton_calibration.sources` module fetches evidence and asset files that are pinned by
 SHA-256: `FileSourceLocal` reads a directory and `FileSourceHuggingFace` downloads a
 Hugging Face repository at a full commit hash. See
-[Source files](api-reference.md#filesource-fetches-pinned-source-files).
+[Source files](integration-guide.md#filesource-fetches-pinned-source-files).
 
 The separate `newton_calibration.examples` module provides the bundled synthetic
 demo factory and its asset/environment classes; it does not define the core

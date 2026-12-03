@@ -8,45 +8,86 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import math
+import os
 import platform
 import time
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
+from numpy.typing import ArrayLike
 
-from .data import BatchResult, RunState, TrialBatch, TuningResult, identity, plain, write_json
+from .asset import Asset
+from .data import BatchResult, Episode, RunState, TrialBatch, TuningResult, identity, plain, write_json
+from .decision import Decision
+from .evaluator import Evaluator
+from .evidence import Evidence, Experiment
+from .optimizer import Optimizer
+from .parameters import Parameters
+from .play import Play
+from .rollout import Rollout
+from .template import Template
+from .validator import Validator
 
 
 class WorkStopped(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
 
 
 class Tuning:
+    """Pass the ten members to ``Tuning`` to run preparation, analysis, search,
+    export/reload, retesting, and validation. Compose members and implement case adapters
+    for your application."""
+
     def __init__(
         self,
         *,
-        evidence,
-        asset,
-        evaluator,
-        parameters,
-        rollout,
-        optimizer,
-        decision,
-        validator,
-        template,
-        play,
-        workspace="workspace",
-        analysis_step=0.03,
-        rank_tolerance=1e-3,
-        allow_rank_reduction=False,
-        orthogonalize=True,
-        record_traces=True,
-    ):
+        evidence: Evidence,
+        asset: Asset,
+        evaluator: Evaluator,
+        parameters: Parameters,
+        rollout: Rollout,
+        optimizer: Optimizer,
+        decision: Decision,
+        validator: Validator,
+        template: Template,
+        play: Play,
+        workspace: str | os.PathLike[str] = "workspace",
+        analysis_step: float = 0.03,
+        rank_tolerance: float = 1e-3,
+        allow_rank_reduction: bool = False,
+        orthogonalize: bool = True,
+        record_traces: bool = True,
+    ) -> None:
+        """Initialize the run.
+
+        Args:
+            workspace: The parent directory for distinct run directories with timestamp and
+                random suffix. Defaults to ``"workspace"``.
+            analysis_step: Finite-difference step in per-parameter normalized coordinates,
+                requiring ``0 < step <= 0.25``. Defaults to ``0.03``.
+            rank_tolerance: Relative rank threshold with ``0 < tolerance < 1``. The
+                singular-value cutoff is ``max(s_max * tolerance, 1e-10)``. Defaults to ``1e-3``.
+            allow_rank_reduction: If enabled, allow search in retained identifiable
+                combinations of nonzero rank. Defaults to ``False``.
+            orthogonalize: If enabled, build search coordinates from local SVD combinations.
+                Required for rank reduction. The search box encloses the rotated parameter
+                cube, so with many parameters most samples fall outside the physical bounds and
+                are rejected as ``invalid_parameters``; with full rank, pass ``False`` to search
+                the original coordinates. Defaults to ``True``.
+            record_traces: If enabled, save every episode trace and per-sample feature in
+                ``batches/*.json`` and the sensitivity Jacobians in ``run_state.json``. If
+                disabled, batch files keep trial values, scores, statuses and applied parameters,
+                and the Jacobians go to ``analysis/sensitivity.npz``, referenced with its SHA-256.
+                Use ``False`` for long recordings or large batches. Scoring, selection and
+                ``comparison.usda`` are unaffected. Defaults to ``True``.
+        """
         self.evidence, self.asset, self.evaluator = evidence, asset, evaluator
         self.parameters, self.rollout, self.optimizer = parameters, rollout, optimizer
         self.decision, self.validator, self.template, self.play = (
@@ -67,19 +108,26 @@ class Tuning:
         self.record_traces = bool(record_traces)
         self.state = RunState()
         self._started = False
-        self._clock = None
+        self._clock: float | None = None
         self._counter = 0
-        self._baseline = None
-        self._best = None
-        self.comparison = None
-        self._parameter_lock = None
-        self._replayed_episodes = []
+        self._baseline: BatchResult | None = None
+        self._best: tuple[BatchResult, int] | None = None
+        self.comparison: dict[str, Any] | None = None
+        self._parameter_lock: str | None = None
+        self._replayed_episodes: list[Episode] = []
 
-    def _save(self):
+    def _save(self) -> None:
         self.state.elapsed_s = time.monotonic() - self._clock
         write_json(self.run_directory / "run_state.json", self.state)
 
-    def _authorize(self, purpose, count, experiments, *, minimum_batch=None):
+    def _authorize(
+        self,
+        purpose: str,
+        count: int,
+        experiments: Sequence[Experiment | None],
+        *,
+        minimum_batch: int | None = None,
+    ) -> int:
         self.state.elapsed_s = time.monotonic() - self._clock
         self.state.phase = purpose
         request = {
@@ -104,7 +152,7 @@ class Tuning:
             raise ValueError("Decision returned an invalid work authorization")
         return action.batch_size
 
-    def _check_locked(self):
+    def _check_locked(self) -> None:
         if self.template.template_id != self.state.identity["template"]:
             raise RuntimeError("template changed during run")
         if self.evidence.fingerprint() != self.state.identity["evidence"]:
@@ -116,11 +164,27 @@ class Tuning:
         if self._parameter_lock and self.parameters.parameter_space_id != self._parameter_lock:
             raise RuntimeError("parameter space changed during run")
 
-    def evaluate_batch(self, trials, experiments, purpose, *, asset=None, template=None):
+    def evaluate_batch(
+        self,
+        trials: TrialBatch,
+        experiments: Sequence[Experiment],
+        purpose: str,
+        *,
+        asset: Asset | None = None,
+        template: Template | None = None,
+    ) -> BatchResult:
         self._authorize(purpose, len(trials.trial_ids), experiments)
         return self._execute(trials, experiments, purpose, asset=asset, template=template)
 
-    def _execute(self, trials, experiments, purpose, *, asset=None, template=None):
+    def _execute(
+        self,
+        trials: TrialBatch,
+        experiments: Sequence[Experiment],
+        purpose: str,
+        *,
+        asset: Asset | None = None,
+        template: Template | None = None,
+    ) -> BatchResult:
         self._check_locked()
         asset, template = asset or self.asset, template or self.template
         if (
@@ -198,11 +262,11 @@ class Tuning:
             raise RuntimeError("; ".join(infrastructure))
         return result
 
-    def _physical_trials(self, values, prefix):
+    def _physical_trials(self, values: ArrayLike, prefix: str) -> TrialBatch:
         rows = np.atleast_2d(np.asarray(values, dtype=np.float64))
         return TrialBatch(tuple(f"{prefix}-{i}" for i in range(len(rows))), self.parameters.encode(rows))
 
-    def prepare(self):
+    def prepare(self) -> None:
         if self._started:
             raise RuntimeError("each Tuning object runs once; construct another for a new run")
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -335,7 +399,7 @@ class Tuning:
             raise ValueError(f"{self.template.qualification_mode} difference exceeds tolerance")
         self._save()
 
-    def sensitivity(self):
+    def sensitivity(self) -> dict[str, Any]:
         self._check_locked()
         p = len(self.parameters.names)
         anchors = [
@@ -441,7 +505,7 @@ class Tuning:
         self._save()
         return report
 
-    def _failure(self, error):
+    def _failure(self, error: BaseException) -> str:
         self.state.fatal_error = f"{type(error).__name__}: {error}"
         self.state.errors.append(self.state.fatal_error)
         if self._clock is None:
@@ -452,7 +516,7 @@ class Tuning:
             return stop.reason
         raise RuntimeError("Decision must stop when fatal_error is set")
 
-    def _finish(self):
+    def _finish(self) -> tuple[str, Path | None]:
         candidate = self.state.best_candidate
         if self.state.analysis_reports.get("numerical", {}).get("passed") is False:
             return "rejected_numerics", None
@@ -488,12 +552,12 @@ class Tuning:
             "validation",
         )
 
-        def evaluate(reloaded, experiments):
+        def evaluate(reloaded: Asset, experiments: Sequence[Experiment]) -> BatchResult:
             if reloaded is not loaded:
                 raise ValueError("validator cannot substitute an unfrozen candidate")
             return self.evaluate_batch(trials, experiments, "validation", asset=loaded)
 
-        def evaluate_training(reloaded, experiments):
+        def evaluate_training(reloaded: Asset, experiments: Sequence[Experiment]) -> BatchResult:
             if reloaded is not loaded:
                 raise ValueError("training retest must use the reloaded candidate")
             replay = self.evaluate_batch(trials, experiments, "training_retest", asset=loaded)
@@ -565,7 +629,11 @@ class Tuning:
             self.state.artifact_refs["released_asset"] = str(published)
         return acceptance, published
 
-    def run(self):
+    def run(self) -> TuningResult:
+        """Start with ``result = tuning.run()``. Calling ``prepare()``, ``sensitivity()``,
+        ``identifiability(report)``, and ``evaluate_batch(...)`` manually requires following
+        the lifecycle, freezing, and budget protocols. Let ``run()`` manage those steps, using
+        a fresh instance for each run."""
         if self._started:
             raise RuntimeError("Tuning objects cannot be run twice")
         acceptance, published = "run_failed", None
