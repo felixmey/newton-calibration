@@ -11,6 +11,9 @@ This example identifies actuator and drive parameters of a fixed-base robot arm 
 recorded joint position commands in Newton and comparing simulated with measured joint
 positions.
 
+The [actuator recipe](../../docs/calibration/recipes/actuator.md) explains how to record and
+prepare data for your own robot, which motions to command, and how to read the result.
+
 ## 1. What is calibrated
 
 For every configured joint, five quantities are fitted independently:
@@ -164,7 +167,8 @@ python -m pip install -e ".[cma,newton,actuator]" "newton[sim,importers]"
 python -m examples.actuator_calibration.run --workspace workspace/actuator
 ```
 
-The first run downloads the pinned recordings and robot USD into the Hugging Face cache;
+The first run downloads the pinned recordings and robot USD into
+`~/.cache/newton-calibration/huggingface`;
 `--data-root` reads them from a local directory with the same relative paths instead. `--device` selects
 the Warp device. The command exits with 0 only for an accepted result. Outputs follow the
 [standard run layout](../../docs/user-guide.md#7-read-the-artifacts), with
@@ -239,10 +243,6 @@ and joint.
 
 ## 6. Limitations
 
-- No calibration result is archived for this example, and the acceptance thresholds in
-  the configuration are declared before any run, not derived from one.
-- CPU CI does not run the [end-to-end check in Newton](#end-to-end-check-in-newton),
-  which needs a CUDA device.
 - Only scalar (one-coordinate, one-DOF) joints and the `joint_pd` drive model are supported.
 - Replay resets joint positions only. A floating base starts from the USD pose at rest, no
   ground or contact is added, and only joint positions are scored, so whole-robot legged
@@ -250,6 +250,3 @@ and joint.
 - Replay starts from the measured joint positions with zero velocity.
 - A single run returns one of possibly several equally good parameter sets; see
   [Several parameter sets can fit equally well](#several-parameter-sets-can-fit-equally-well).
-- Held-out recordings come from the same dataset revision and robot; their acquisition
-  sessions are not documented beyond the file names, so each file is treated as its own
-  acquisition group.
