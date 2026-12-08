@@ -2,30 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import hashlib
-import sys
-import types
+import io
+import os
 import unittest
-from contextlib import contextmanager
+from unittest import mock
+from urllib.error import HTTPError
 
 from newton_calibration.sources import FileSourceHuggingFace, FileSourceLocal, file_sha256
 from newton_calibration.tests.unittest_utils import TempPathTestCase
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-_MISSING = object()
-
-
-@contextmanager
-def _replace_module(name, module):
-    """Replace one ``sys.modules`` entry; ``None`` makes its import fail."""
-    previous = sys.modules.get(name, _MISSING)
-    sys.modules[name] = module
-    try:
-        yield
-    finally:
-        if previous is _MISSING:
-            sys.modules.pop(name, None)
-        else:
-            sys.modules[name] = previous
 
 
 class TestFileSources(TempPathTestCase):
@@ -86,24 +72,74 @@ class TestFileSources(TempPathTestCase):
         with self.assertRaisesRegex(TypeError, "single path"):
             source.fetch_all("data/a.bin")
 
-    def test_hugging_face_source_downloads_the_pinned_commit(self):
-        """Download through huggingface_hub at the pinned commit and record provenance."""
-        calls = []
+    def _hugging_face_source(self, responses):
+        """Return a source that caches under the test directory and the requests it sends."""
+        requests = []
 
-        def download(repo_id, filename, *, repo_type, revision):
-            calls.append((repo_id, filename, repo_type, revision))
-            return str(self.root / filename)
+        def urlopen(request, timeout):
+            requests.append(request)
+            response = responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return io.BytesIO(response)
 
-        hub = types.ModuleType("huggingface_hub")
-        hub.hf_hub_download = download
-        source = FileSourceHuggingFace("organization/name", COMMIT)
-        with _replace_module("huggingface_hub", hub):
-            self.assertEqual(source.fetch("data/a.bin", self.digest), self.file)
-        self.assertEqual(calls, [("organization/name", "data/a.bin", "dataset", COMMIT)])
+        patcher = mock.patch("newton_calibration._src.sources.urlopen", urlopen)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return FileSourceHuggingFace("organization/name", COMMIT, cache_dir=self.tmp_path / "cache"), requests
+
+    def test_hugging_face_source_downloads_the_pinned_commit_once(self):
+        """Download from the pinned commit, check the digest, then reuse the cached file."""
+        source, requests = self._hugging_face_source([b"recorded"])
+        with mock.patch.dict(os.environ, {"HF_TOKEN": ""}):
+            path = source.fetch("data/a b.bin", self.digest)
+            self.assertEqual(source.fetch("data/a b.bin", self.digest), path)
+        self.assertEqual(path.read_bytes(), b"recorded")
+        self.assertEqual(path.name, "a b.bin")
+        self.assertEqual(
+            [request.full_url for request in requests],
+            [f"https://huggingface.co/datasets/organization/name/resolve/{COMMIT}/data/a%20b.bin"],
+        )
+        self.assertFalse(requests[0].has_header("Authorization"))
         self.assertEqual(
             source.provenance,
             {"provider": "huggingface", "repo_id": "organization/name", "repo_type": "dataset", "revision": COMMIT},
         )
+
+    def test_hugging_face_source_sends_the_token_and_url_of_each_repo_type(self):
+        """Address model and space repositories by their URL prefix and authenticate with HF_TOKEN."""
+        for repo_type, prefix in (("model", ""), ("space", "spaces/")):
+            with self.subTest(repo_type=repo_type):
+                requests = []
+
+                def urlopen(request, timeout, requests=requests):
+                    requests.append(request)
+                    return io.BytesIO(b"recorded")
+
+                source = FileSourceHuggingFace(
+                    "organization/name", COMMIT, repo_type=repo_type, cache_dir=self.tmp_path / repo_type
+                )
+                with (
+                    mock.patch("newton_calibration._src.sources.urlopen", urlopen),
+                    mock.patch.dict(os.environ, {"HF_TOKEN": "secret"}),
+                ):
+                    source.fetch("a.bin")
+                self.assertEqual(
+                    requests[0].full_url, f"https://huggingface.co/{prefix}organization/name/resolve/{COMMIT}/a.bin"
+                )
+                self.assertEqual(requests[0].get_header("Authorization"), "Bearer secret")
+
+    def test_failed_download_leaves_no_partial_file(self):
+        """Report HTTP errors, keep no partial file, and check downloads against the digest."""
+        error = HTTPError("url", 404, "Not Found", {}, None)
+        source, _ = self._hugging_face_source([error, b"changed"])
+        with self.assertRaisesRegex(OSError, "data/a.bin: download .* failed with HTTP 404"):
+            source.fetch("data/a.bin", self.digest)
+        self.assertEqual([path for path in (self.tmp_path / "cache").rglob("*") if path.is_file()], [])
+        with self.assertRaisesRegex(ValueError, "differs from the declared"):
+            source.fetch("data/a.bin", self.digest)
+        with self.assertRaisesRegex(ValueError, "leaves the source root"):
+            source.fetch("../outside.bin")
 
     def test_hugging_face_source_requires_an_immutable_revision(self):
         """Reject branch names, short hashes, unknown repository types and empty IDs."""
@@ -114,12 +150,6 @@ class TestFileSources(TempPathTestCase):
             FileSourceHuggingFace("organization/name", COMMIT, repo_type="bucket")
         with self.assertRaisesRegex(ValueError, "repo_id"):
             FileSourceHuggingFace("", COMMIT)
-
-    def test_missing_hugging_face_package_names_the_dependency(self):
-        """Explain which package a Hugging Face fetch needs."""
-        with _replace_module("huggingface_hub", None):
-            with self.assertRaisesRegex(ImportError, "huggingface-hub"):
-                FileSourceHuggingFace("organization/name", COMMIT).locate("data/a.bin")
 
 
 if __name__ == "__main__":

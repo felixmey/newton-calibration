@@ -22,7 +22,7 @@ import unittest
 from newton_calibration import Evidence
 from newton_calibration.tests.unittest_utils import TempPathTestCase
 
-REQUIRED_MODULES = ("newton", "warp", "mujoco_warp", "pxr", "pandas", "pyarrow", "pydantic", "huggingface_hub")
+REQUIRED_MODULES = ("newton", "warp", "mujoco_warp", "pxr", "pandas", "pyarrow", "pydantic")
 MISSING = [name for name in REQUIRED_MODULES if importlib.util.find_spec(name) is None]
 
 TRAIN = "data/so101_arm_50motion/so101-sysid-50motion-train-multisine.parquet"

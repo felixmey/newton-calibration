@@ -31,8 +31,7 @@ Run these commands from the repository root. On Windows, activate `.venv\Scripts
 | gl | Pyglet playback of saved traces |
 | dev | Ruff, pre-commit and package build tools |
 | cable | SciPy for the optional real-cable simulator adapters; Newton is installed separately |
-| huggingface | The Hugging Face Hub client for `newton_calibration.sources.FileSourceHuggingFace` |
-| actuator | pandas, PyArrow, the Hugging Face Hub client and OpenUSD for the actuator example's recordings and USD export; Newton and the MuJoCo solver are installed separately |
+| actuator | pandas, PyArrow, pydantic and OpenUSD for the actuator example's recordings and USD export; Newton and the MuJoCo solver are installed separately |
 
 The examples under `examples/` are repository examples, not part of the installed core API. Run them from a checkout. The generic demos and archive verification run on the CPU. The real cable calibration uses Newton VBD with Warp CUDA for physics and NumPy on the CPU for scoring. Install the pinned Newton checkout (plus the SLS patch for stage C) using the [cable environment instructions](../examples/cable_calibration/README.md#5-construct-or-rerun-a-stage-with-newton). The cable extra alone does not install this solver. The recorded environment is documented there separately from the generic package requirements.
 

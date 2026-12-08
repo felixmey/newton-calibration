@@ -52,7 +52,7 @@ import sys
 
 class BlockOptional(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.split('.')[0] in {'cma', 'scipy', 'warp', 'pxr', 'pyglet', 'huggingface_hub'}:
+        if fullname.split('.')[0] in {'cma', 'scipy', 'warp', 'pxr', 'pyglet'}:
             raise AssertionError(f'Unexpected optional import: {fullname}')
 
 sys.meta_path.insert(0, BlockOptional())

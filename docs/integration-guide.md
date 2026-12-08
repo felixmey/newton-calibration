@@ -34,7 +34,7 @@ See {py:class}`~newton_calibration.sources.FileSource`, {py:class}`~newton_calib
 
 ```text
 FileSourceLocal(root)
-FileSourceHuggingFace(repo_id, revision, *, repo_type="dataset")
+FileSourceHuggingFace(repo_id, revision, *, repo_type="dataset", cache_dir=None)
 FileSource.fetch(relative, sha256=None) -> Path
 FileSource.fetch_all({relative: sha256 or None, ...} | [relative, ...]) -> {relative: Path}
 FileSource.provenance -> dict
@@ -44,7 +44,7 @@ file_sha256(path) -> str
 | Member | Usage |
 |---|---|
 | `FileSourceLocal` | Files under `root`, for example an offline copy of a repository. Paths that leave `root` are rejected |
-| `FileSourceHuggingFace` | Downloads into the Hugging Face cache through `huggingface_hub`, imported on the first fetch (`huggingface` extra). `revision` must be a full 40-digit commit hash; branch and tag names are rejected because they can move. `repo_type` is `"dataset"`, `"model"` or `"space"` |
+| `FileSourceHuggingFace` | Downloads each file over HTTPS with the Python standard library into `cache_dir` (default `~/.cache/newton-calibration/huggingface`) and reuses it on later fetches. Set `HF_TOKEN` for gated or private repositories. `revision` must be a full 40-digit commit hash; branch and tag names are rejected because they can move. `repo_type` is `"dataset"`, `"model"` or `"space"` |
 | `fetch` | Returns the local path; with a digest, checks it first, and a malformed or different digest raises `ValueError`. Without one, returns the located file unchecked |
 | `fetch_all` | Fetches a `{path: digest or None}` mapping or a list of paths, preserving order |
 | `provenance` | Provider, repository, type and revision, for `Evidence(sources=...)` |

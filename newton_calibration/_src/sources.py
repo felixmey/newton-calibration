@@ -8,12 +8,18 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# Path prefix of each repository type in Hub URLs.
+_URL_PREFIX = {"dataset": "datasets/", "model": "", "space": "spaces/"}
 
 
 def file_sha256(path: str | Path) -> str:
@@ -89,33 +95,64 @@ class FileSourceLocal(FileSource):
 class FileSourceHuggingFace(FileSource):
     """Files from a Hugging Face Hub repository at a pinned commit.
 
-    Downloads go through ``huggingface_hub`` into its cache, which is imported on the
-    first fetch. Install ``huggingface-hub``, for example through the ``huggingface`` extra.
+    Each file is downloaded over HTTPS from the Hub's ``resolve`` endpoint at ``revision``
+    and kept in ``cache_dir``. A commit fixes the contents of every file, so a cached file
+    is reused without contacting the Hub. Set the ``HF_TOKEN`` environment variable to
+    read gated or private repositories.
 
     Args:
         repo_id: Repository ID, for example ``"organization/name"``.
         revision: Full 40-digit commit hash; branch and tag names are rejected because
             they can move.
         repo_type: ``"dataset"``, ``"model"`` or ``"space"``.
+        cache_dir: Directory for downloaded files; defaults to
+            ``~/.cache/newton-calibration/huggingface``.
     """
 
-    def __init__(self, repo_id: str, revision: str, *, repo_type: str = "dataset"):
+    endpoint = "https://huggingface.co"
+
+    def __init__(
+        self,
+        repo_id: str,
+        revision: str,
+        *,
+        repo_type: str = "dataset",
+        cache_dir: str | Path | None = None,
+    ):
         if not isinstance(repo_id, str) or not repo_id:
             raise ValueError("repo_id must be a nonempty string")
         if not isinstance(revision, str) or not _COMMIT.fullmatch(revision):
             raise ValueError(f"revision must be a full 40-digit commit hash, got {revision!r}")
-        if repo_type not in {"dataset", "model", "space"}:
+        if repo_type not in _URL_PREFIX:
             raise ValueError(f"unsupported repo_type {repo_type!r}")
         self.repo_id = repo_id
         self.revision = revision
         self.repo_type = repo_type
+        if cache_dir is None:
+            cache_dir = Path.home() / ".cache" / "newton-calibration" / "huggingface"
+        self.cache_dir = Path(cache_dir).expanduser()
 
     def locate(self, relative: str) -> Path:
+        root = FileSourceLocal(self.cache_dir / f"{self.repo_type}s" / self.repo_id / self.revision)
+        path = root.locate(relative)
+        if path.is_file():
+            return path
+        url = f"{self.endpoint}/{_URL_PREFIX[self.repo_type]}{self.repo_id}/resolve/{self.revision}/{quote(relative)}"
+        request = Request(url, headers={"User-Agent": "newton-calibration"})
+        if token := os.environ.get("HF_TOKEN"):
+            request.add_header("Authorization", f"Bearer {token}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Download next to the target and rename, so an interrupted download leaves no file.
+        partial = path.with_name(f".{path.name}.{os.getpid()}.part")
         try:
-            from huggingface_hub import hf_hub_download  # noqa: PLC0415 (optional dependency)
-        except ImportError as error:
-            raise ImportError("FileSourceHuggingFace requires the huggingface-hub package") from error
-        return Path(hf_hub_download(self.repo_id, relative, repo_type=self.repo_type, revision=self.revision))
+            with urlopen(request, timeout=60) as response, open(partial, "wb") as stream:
+                shutil.copyfileobj(response, stream, 1 << 20)
+            os.replace(partial, path)
+        except HTTPError as error:
+            raise OSError(f"{relative}: download from {url} failed with HTTP {error.code}") from error
+        finally:
+            partial.unlink(missing_ok=True)
+        return path
 
     @property
     def provenance(self) -> dict:
