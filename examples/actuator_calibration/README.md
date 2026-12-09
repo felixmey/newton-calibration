@@ -138,6 +138,14 @@ Each fitted joint must move in the training data. The table gives the command ra
 Without the last three recordings the Jaw is never commanded during training, and its
 parameters cannot be identified.
 
+To command similar motions on your own robot, the
+[Anchor Bench trajectory generator](https://github.com/NVIDIA/anchor-bench/blob/main/docs/trajectory.md)
+builds commanded joint positions from holds, transitions, sines and chirps and writes them
+to Parquet. It does not drive the robot: playing the commands on your controller and
+logging the measured positions is up to you. The
+[actuator recipe](../../docs/calibration/recipes/actuator.md#motions-to-command) explains
+which motions to choose.
+
 The robot is the dataset's `robot_assets/so101_camera_mass_23g_at_camera.usd`, an SO-101
 with a 23 g camera payload. It is downloaded from the same revision and checked against
 `asset.usd_sha256`; `--usd` substitutes a local file, which must have the same hash while
@@ -161,6 +169,16 @@ pinned revision and adds the MuJoCo and MuJoCo Warp versions that revision requi
 python -m pip install -e ".[cma,newton,actuator]" "newton[sim,importers]"
 ```
 
+With these installed,
+[test_actuator_newton.py](../../newton_calibration/tests/test_actuator_newton.py) checks
+the installation on a CUDA device in under a minute. It runs a shortened version of this
+configuration through the whole lifecycle and checks that the result is accepted. It does
+not check the identified values:
+
+```bash
+python -m newton_calibration.tests -k test_actuator_newton
+```
+
 ## 5. Run
 
 ```bash
@@ -178,23 +196,54 @@ With 30 free parameters the identifiability check can find a rank-deficient loca
 response and stop the run as `inconclusive`. Reduce or fix parameters, or set
 `analysis.allow_rank_reduction`, as an explicit configuration decision.
 
-### End-to-end check in Newton
+### Fit on a held-out recording
 
-[test_actuator_newton.py](../../newton_calibration/tests/test_actuator_newton.py) runs the
-whole lifecycle on a CUDA device in well under a minute: the Newton population, sensitivity
-and identifiability, three CMA-ES generations of 16 worlds, the export and reload of the
-identified USD layer, the training retest, held-out validation, the numerical retest and the
-release. It uses this configuration with friction and armature fixed by equal bounds and the
-first 8 s of the `multisine` training and `coupled-joints` held-out recordings. It checks
-that the run completes and is accepted, and that the released layer holds the selected values.
-It does not check the identified values:
+The figure shows one accepted run of this configuration on the held-out `friction-gravity`
+recording, which the search never sees. On the left are the commanded and measured
+positions, and the simulation with the baseline values and with the released layer. On the
+right is the simulated minus the measured position. The plot shows the first 30 s, and the
+RMSE values cover the whole 120 s recording. The run used all 200 generations and reached a
+training objective of 6.2e-5 rad². One generation takes about 23 s on one RTX PRO 6000
+Blackwell GPU.
 
-```bash
-python -m newton_calibration.tests -k test_actuator_newton
-```
+![Held-out friction-gravity recording: per-joint measured, commanded, baseline and fitted positions, and the simulation error. The Elbow error drops from 24.9 to 8.7 mrad RMSE, the Jaw error from 4.7 to 1.7 mrad and the Rotation error from 5.0 to 2.5 mrad.](reports/heldout_friction_gravity.png)
 
-The test is skipped without Newton, MuJoCo Warp, OpenUSD or a CUDA device, so the CPU suite
-does not run it.
+- **The Elbow improves the most.** With the baseline values it lags about 40 mrad behind
+  the measurement on every downward stroke. The fitted values remove this offset, and its
+  RMSE drops from 24.9 to 8.7 mrad.
+- **Jaw and Rotation lose most of their reversal error.** With the baseline values, the
+  error jumps by about 10 mrad at every reversal, which is the signature of friction. The
+  fitted values halve the Rotation RMSE, from 5.0 to 2.5 mrad, and cut the Jaw RMSE from
+  4.7 to 1.7 mrad.
+- **Pitch, Wrist_Pitch and Wrist_Roll change by less than 1 mrad.** Wrist_Roll gets
+  slightly worse, from 2.1 to 2.7 mrad. The objective sums the squared error of all
+  joints, so joints that already track well contribute little to it.
+
+Position RMSE over all joints and for the Elbow, baseline → fitted, on every held-out
+recording of the same run:
+
+| Held-out recording | All joints (mrad) | Elbow (mrad) |
+| --- | ---: | ---: |
+| `backlash-detection` | 7.2 → 6.0 | 14.7 → 10.7 |
+| `coupled-joints` | 7.1 → 6.6 | 15.1 → 12.2 |
+| `custom-motion` | 8.5 → 5.4 | 18.7 → 10.0 |
+| `diagonal-sweep` | 12.2 → 6.5 | 26.2 → 10.6 |
+| `frequency-sweep` | 10.3 → 5.8 | 22.0 → 10.8 |
+| `friction-gravity` | 11.0 → 4.8 | 24.9 → 8.7 |
+| `hold-under-gravity` | 17.5 → 15.2 | 34.7 → 27.2 |
+| `square-pattern` | 22.3 → 13.3 | 51.8 → 28.6 |
+
+The fit improves every held-out recording. `hold-under-gravity` remains the worst: the
+Pitch error stays at about 21 mrad with both parameter sets. No training recording holds a
+pose under load, so the training data constrains the steady-state error under gravity only
+weakly.
+
+The search keeps improving slowly for many generations, and the best candidate of a single
+generation is noisy. With `search.patience` at 5, the same search stopped on stagnation
+after 24 generations, at a training objective of 7.8e-5 rad². Its held-out error was
+5.9 mrad on `friction-gravity` instead of 4.8 mrad, and most of the reversal error of the
+Jaw and Rotation remained. Keep `patience` well above a few generations when you adapt the
+configuration.
 
 ### Several parameter sets can fit equally well
 
@@ -207,6 +256,23 @@ bound that a parameter had reached does not necessarily move that parameter furt
 search can settle elsewhere with no parameter near its limits. The identifiability check
 does not detect this. It analyzes the response around three anchors and cannot see
 separate minima elsewhere in the bounds.
+
+For example, a run with the stiffness bounds narrowed to 1 to 80 N m/rad and the damping
+bounds to 0.01 to 5 N m s/rad, otherwise unchanged, reaches the same held-out error,
+8.8 mrad RMS over all held-out recordings. Some joints agree between the two runs and
+others do not:
+
+| Joint | Stiffness (N m/rad), narrow / wide bounds | Damping (N m s/rad), narrow / wide bounds |
+| --- | ---: | ---: |
+| Elbow | 12.9 / 12.8 | 0.12 / 0.10 |
+| Pitch | 44.7 / 46.8 | 2.5 / 2.7 |
+| Wrist_Pitch | 31.3 / 32.7 | 1.8 / 1.8 |
+| Rotation | 58 / 4.4 | 3.7 / 0.04 |
+| Wrist_Roll | 79 / 12 | 4.9 / 0.43 |
+| Jaw | 80 / 133 | 4.5 / 8.5 |
+
+The recordings determine the drive of the Elbow, Pitch and Wrist_Pitch. For Rotation,
+Wrist_Roll and Jaw they determine only the joint behavior, not the individual values.
 
 Before using the parameters, check whether the result is unique:
 

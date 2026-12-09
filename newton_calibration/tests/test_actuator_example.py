@@ -179,9 +179,9 @@ class TestActuatorConfiguration(unittest.TestCase):
         case = build_case(self.so101)
         optimizer, decision = make_search(case, train_count=6, validation_count=8)
         self.assertEqual((optimizer.batch_size, optimizer.sigma), (256, 0.125))
-        self.assertEqual((decision.max_generations, decision.max_trials), (100, 25600))
+        self.assertEqual((decision.max_generations, decision.max_trials), (200, 51200))
         templates = 3
-        per_replay = 1 + 3 * templates + 6 * 30 + 25600 + templates
+        per_replay = 1 + 3 * templates + 6 * 30 + 51200 + templates
         self.assertEqual(decision.max_rollouts, 6 * per_replay + 8)
         self.assertEqual(decision.relative_improvement_tolerance, 0.001)
 

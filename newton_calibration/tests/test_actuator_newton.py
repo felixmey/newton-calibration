@@ -55,7 +55,7 @@ def _small_config():
     for quantity in ("dry_friction", "viscous_friction", "armature"):
         baseline = parameters[quantity]["baseline"]
         parameters[quantity]["bounds"] = [baseline, baseline]
-    data["search"].update({"world_count": 16, "max_generations": 3, "patience": None, "max_seconds": 600})
+    data["search"].update({"world_count": 16, "max_generations": 8, "patience": None, "max_seconds": 600})
     return data
 
 

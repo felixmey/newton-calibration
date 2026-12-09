@@ -28,8 +28,8 @@ independently:
 
 | Parameter | Newton model array | Unit (revolute joint) | Bounds in the example |
 |---|---|---|---|
-| `<joint>.stiffness` | `joint_target_ke` | N m/rad | 1 to 80, log scale |
-| `<joint>.damping` | `joint_target_kd` | N m s/rad | 0.01 to 5, log scale |
+| `<joint>.stiffness` | `joint_target_ke` | N m/rad | 1 to 500, log scale |
+| `<joint>.damping` | `joint_target_kd` | N m s/rad | 0.01 to 20, log scale |
 | `<joint>.dry_friction` | `joint_friction` | N m | 0 to 1 |
 | `<joint>.viscous_friction` | `joint_damping` | N m s/rad | 0 to 2 |
 | `<joint>.armature` | `joint_armature` | kg m² | 0 to 0.1 |
@@ -228,10 +228,10 @@ accepted result.
 | Newton | Commit `d37f4d3` |
 | Warp | 1.17.0 |
 | GPU | One CUDA GPU |
-| Optimizer | `CMAES`, 256 candidates per generation, at most 100 generations or 4 hours |
+| Optimizer | `CMAES`, 256 candidates per generation, at most 200 generations or 4 hours |
 
 To check an installation first, run the
-[end-to-end check in Newton](../../../examples/actuator_calibration/README.md#end-to-end-check-in-newton).
+[installation check](../../../examples/actuator_calibration/README.md#4-install).
 It runs the whole lifecycle on an 8 s excerpt of two recordings in well under a minute.
 
 ## Interpret the results
