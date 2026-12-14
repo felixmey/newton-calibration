@@ -125,6 +125,11 @@ class TestActuatorCalibrationInNewton(TempPathTestCase):
         self.assertEqual(roundtrip["reloaded"].keys(), result.parameters.keys())
         self.assertTrue(state.validation_report["passed"])
         self.assertTrue(all(check["passed"] for check in state.validation_report["numerical_retest"]))
+        # Every report carries the position error of each joint.
+        for report in (state.analysis_reports["training_retest"], state.validation_report):
+            for experiment in report["experiments"]:
+                self.assertEqual([c["channel"] for c in experiment["channels"]], list(case.joints))
+                self.assertTrue(all(c["rmse"] <= c["max_abs_error"] for c in experiment["channels"]))
         for artifact in ("candidate_asset.usda", "comparison.usda", "result.json"):
             self.assertTrue((result.run_directory / artifact).is_file(), artifact)
 

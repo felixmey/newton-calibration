@@ -201,7 +201,7 @@ workspace/
 
 Batch/checkpoint references are relative to the run directory. Batch records are JSON; nonfinite values, such as the objectives of failed trials, are written as `null`. Checkpoints capture optimizer state; automatic resume is not implemented.
 
-`resolved.json` stores observations, frozen settings, identities and versions. `run_state.json` records budget use and decisions. Release files include rebuilding conditions; candidate parameters alone are insufficient.
+`resolved.json` stores observations, frozen settings, identities and versions. `run_state.json` records budget use and decisions. Its `analysis_reports.training_retest` and `validation_report` list each experiment's objective and maximum error, and under `channels` the RMSE and maximum absolute error of every observation channel in reference units. These per-channel values are diagnostics: a channel can get worse while the pooled objective improves, and they do not affect acceptance. Release files include rebuilding conditions; candidate parameters alone are insufficient.
 
 New runs record production source hashes using paths relative to the installed
 package, covering public entry points and nested implementation files. Test

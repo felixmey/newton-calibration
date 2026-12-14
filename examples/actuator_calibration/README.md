@@ -219,6 +219,12 @@ Blackwell GPU.
   slightly worse, from 2.1 to 2.7 mrad. The objective sums the squared error of all
   joints, so joints that already track well contribute little to it.
 
+Each run reports the position RMSE and maximum absolute error of every joint, in rad, for
+every training and held-out recording. Find them under `channels` in
+`analysis_reports.training_retest` and `validation_report` of `run_state.json`. Acceptance
+uses only the pooled objective and the maximum error, so check these values for a joint
+that the fit makes worse.
+
 Position RMSE over all joints and for the Elbow, baseline → fitted, on every held-out
 recording of the same run:
 

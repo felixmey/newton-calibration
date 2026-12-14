@@ -150,4 +150,9 @@ def make_search(case, train_count, validation_count):
 
 def make_validator(case):
     acceptance = case.config.acceptance
-    return Validator(max_objective=acceptance.max_objective_rad2, max_error=acceptance.max_error_rad)
+    # Per-joint position errors in the reports, labeled in reference column order.
+    return Validator(
+        max_objective=acceptance.max_objective_rad2,
+        max_error=acceptance.max_error_rad,
+        channel_names=case.joints,
+    )

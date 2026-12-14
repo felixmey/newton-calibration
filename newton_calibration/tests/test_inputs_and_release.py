@@ -12,13 +12,17 @@ import numpy as np
 from newton_calibration import (
     Asset,
     BatchEnvironment,
+    BatchResult,
     Decision,
     Environment,
+    Episode,
     Evidence,
     Experiment,
     Parameter,
     Parameters,
     Template,
+    Trace,
+    Validator,
 )
 from newton_calibration._src.data import identity
 from newton_calibration.examples import OscillatorAsset, SlidingAsset, make_tuning
@@ -199,6 +203,58 @@ class TestExportAndRelease(TempPathTestCase):
         self.assertEqual(result.asset_path.name, "asset.txt")
         manifest = json.loads((result.asset_path.parent / "manifest.json").read_text())
         self.assertEqual(manifest["asset"], "asset.txt")
+
+
+class TestChannelDiagnostics(unittest.TestCase):
+    def _result(self, experiment, traces, statuses=None):
+        statuses = statuses or ["completed"] * len(traces)
+        episodes = tuple(
+            Episode("t", experiment.id, r, status, Trace(experiment.times, values) if status == "completed" else None)
+            for r, (values, status) in enumerate(zip(traces, statuses, strict=True))
+        )
+        return BatchResult(
+            ("t",),
+            np.zeros((1, 1)),
+            np.zeros((1, 1)),
+            np.array([0.0]),
+            np.zeros((1, 2)),
+            np.zeros((1, 0)),
+            np.array([True]),
+            np.zeros((1, 1)),
+            episodes,
+            {},
+            "validation",
+        )
+
+    def test_reports_carry_per_channel_errors_in_reference_units(self):
+        """Report each channel's RMSE and maximum error over masked samples and repeats."""
+        mask = np.array([[True, True], [True, True], [False, True]])
+        experiment = Experiment("e", "g", np.zeros((3, 2)), np.arange(3.0), mask=mask, repeats=2).normalized()
+        traces = [
+            np.array([[1.0, 0.0], [-1.0, 0.0], [99.0, 0.5]]),
+            np.array([[3.0, 0.0], [-3.0, 0.0], [99.0, 0.0]]),
+        ]
+        validator = Validator(1.0, 1.0, channel_names=("x", "y"))
+        report = validator.validate(OscillatorAsset({}), [experiment], lambda asset, e: self._result(e[0], traces))
+        x, y = report["experiments"][0]["channels"]
+        self.assertEqual((x["channel"], y["channel"]), ("x", "y"))
+        # The masked 99.0 samples are excluded; both repeats are pooled.
+        self.assertAlmostEqual(x["rmse"], np.sqrt(5.0))
+        self.assertEqual(x["max_abs_error"], 3.0)
+        self.assertAlmostEqual(y["rmse"], np.sqrt(0.25 / 6))
+        self.assertEqual(y["max_abs_error"], 0.5)
+
+    def test_channels_default_to_indices_and_failed_episodes_report_none(self):
+        """Label channels by index without names and report None without a completed trace."""
+        experiment = Experiment("e", "g", np.zeros((2, 2)), np.arange(2.0)).normalized()
+        result = self._result(experiment, [np.zeros((2, 2))], ["numerical_failure"])
+        channels = Validator().channel_errors(result, experiment)
+        self.assertEqual([c["channel"] for c in channels], ["0", "1"])
+        self.assertTrue(all(c["rmse"] is None and c["max_abs_error"] is None for c in channels))
+        with self.assertRaisesRegex(ValueError, "channel names"):
+            Validator(channel_names=("x",)).channel_errors(result, experiment)
+        with self.assertRaisesRegex(ValueError, "unique"):
+            Validator(channel_names=("x", "x"))
 
 
 class TestRelativeStagnation(unittest.TestCase):

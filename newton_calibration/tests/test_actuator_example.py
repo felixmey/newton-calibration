@@ -24,6 +24,7 @@ from examples.actuator_calibration.config import (
     load_config,
     make_search,
     make_template,
+    make_validator,
     parse_config,
     precision_tolerance,
 )
@@ -98,6 +99,7 @@ class TestActuatorConfiguration(unittest.TestCase):
         self.assertEqual(definitions["Elbow.stiffness"].transform, "log")
         self.assertEqual(definitions["Elbow.dry_friction"].transform, "linear")
         self.assertEqual(case.fixed_parameters["Jaw.effort_limit"], 3.35)
+        self.assertEqual(make_validator(case).channel_names, case.joints)
         self.assertEqual(case.fixed_parameters["Jaw.velocity_limit"], 30.0)
         self.assertEqual(case.fixed_parameters["Jaw.delay_steps"], 0.0)
         self.assertEqual(case.buffer_steps, 10)
