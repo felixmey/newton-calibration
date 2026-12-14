@@ -469,6 +469,22 @@ class TestActuatorBatching(unittest.TestCase):
         self.assertEqual(recording_key(recordings["r0"][1]), recording_key(dict(recordings["r0"][1])))
         self.assertNotEqual(recording_key(recordings["r0"][1]), recording_key(recordings["r1"][1]))
 
+    def test_grouped_recordings_must_bind_identical_parameters(self):
+        """Reject a chunk whose recordings' worlds read back different parameters."""
+
+        class _Drifting(_RecordingPopulation):
+            def assign(self, parameter_values):
+                applied = super().assign(parameter_values)
+                applied[-1]["j.stiffness"] += 1e-6
+                return applied
+
+        recordings = {
+            f"r{r}": (np.array([0.1]), {"command_q": np.full((2, 1), r), "initial_q": np.zeros(1)}) for r in range(2)
+        }
+        group = _RecordingGroup(_Drifting(size=2 * 2), recordings, chunk=2)
+        with self.assertRaisesRegex(RuntimeError, "recording 1 worlds"):
+            _GroupedWorlds(group, [{"j.stiffness": 1.0}, {"j.stiffness": 2.0}], "r0")
+
 
 @unittest.skipUnless(HAS_PXR, "usd-core is not installed")
 class TestIdentifiedLayer(TempPathTestCase):

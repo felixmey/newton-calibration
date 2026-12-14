@@ -16,10 +16,12 @@ from newton_calibration import (
     Environment,
     Evidence,
     Experiment,
+    Parameter,
+    Parameters,
     Template,
 )
 from newton_calibration._src.data import identity
-from newton_calibration.examples import OscillatorAsset, make_tuning
+from newton_calibration.examples import OscillatorAsset, SlidingAsset, make_tuning
 from newton_calibration.tests.unittest_utils import TempPathTestCase
 
 
@@ -62,6 +64,18 @@ class Float32Export(OscillatorAsset):
         loaded = super().reload(path)
         loaded.baseline_parameters = {k: float(np.float32(v)) for k, v in loaded.baseline_parameters.items()}
         return loaded
+
+
+class NudgedExport(SlidingAsset):
+    """A native asset format whose reload moves each value by a relative ``factor``."""
+
+    factor = 1.0
+
+    def reload(self, path):
+        loaded = super().reload(path)
+        nudged = type(self)({k: v * self.factor for k, v in loaded.baseline_parameters.items()})
+        nudged.factor = self.factor
+        return nudged
 
 
 class TextExport(OscillatorAsset):
@@ -156,6 +170,25 @@ class TestExportAndRelease(TempPathTestCase):
         roundtrip = tolerant.state.analysis_reports["export_roundtrip"]
         self.assertNotEqual(roundtrip["reloaded"], roundtrip["selected"])
         self.assertEqual(result.asset_path.name, "asset.json")
+
+    def test_reload_at_a_bound_validates_within_readback_tolerance(self):
+        """Validate a candidate at either bound whose reload lands just outside it."""
+        # The sliding truth is 0.35, so the grid selects the bound in both cases.
+        for name, bounds, baseline, factor in (
+            ("lower", (0.35, 0.65), 0.5, 1 - 1e-8),
+            ("upper", (0.05, 0.35), 0.15, 1 + 1e-8),
+        ):
+            with self.subTest(bound=name):
+                tuning = make_tuning("sliding", self.tmp_path / name, optimizer="grid")
+                tuning.parameters = Parameters([Parameter("friction", bounds, baseline)])
+                tuning.asset = NudgedExport(tuning.parameters.as_dict(tuning.parameters.baseline))
+                tuning.asset.factor = factor
+                tuning.rollout.parameter_rtol = 1e-6
+                result = tuning.run()
+                self.assertEqual(result.acceptance, "accepted", tuning.state.errors)
+                roundtrip = tuning.state.analysis_reports["export_roundtrip"]
+                self.assertEqual(roundtrip["selected"]["friction"], 0.35)
+                self.assertNotEqual(roundtrip["reloaded"]["friction"], 0.35)
 
     def test_release_keeps_the_exported_format(self):
         """Release the asset in the file format its export produced."""

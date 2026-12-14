@@ -547,8 +547,10 @@ class Tuning:
             "readback_rtol": rtol,
             "readback_atol": atol,
         }
+        # A candidate at a bound can reload just outside it; the tolerance check above limits the clamp.
+        bounds = self.parameters.bounds
         trials = self._physical_trials(
-            np.array([loaded.baseline_parameters[k] for k in self.parameters.names]),
+            np.clip([loaded.baseline_parameters[k] for k in self.parameters.names], bounds[:, 0], bounds[:, 1]),
             "validation",
         )
 

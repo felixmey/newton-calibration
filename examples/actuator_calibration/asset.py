@@ -92,7 +92,12 @@ class _RecordingGroup:
 
     def _assign(self, entry):
         padded = entry["requested"] + [entry["requested"][-1]] * (self.chunk - len(entry["requested"]))
-        return self.population.assign(padded * len(self.keys))
+        applied = self.population.assign(padded * len(self.keys))
+        # Every recording's worlds must bind the same values the first recording's worlds report.
+        for r in range(1, len(self.keys)):
+            if applied[r * self.chunk : (r + 1) * self.chunk] != applied[: self.chunk]:
+                raise RuntimeError(f"recording {r} worlds bind different parameters than recording 0")
+        return applied
 
     def prepare(self, parameter_values):
         requested = [dict(v) for v in parameter_values]
